@@ -1,0 +1,26 @@
+# Python Requirements for Vault AD Predictive Monitoring POC
+# Install with: pip install -r requirements.txt
+
+# Core Dependencies
+requests>=2.31.0
+python-dateutil>=2.8.2
+pytz>=2023.3
+
+# Data Processing
+pandas>=2.0.0
+numpy>=1.24.0
+
+# Machine Learning
+scikit-learn>=1.3.0
+joblib>=1.3.0
+
+# LDAP (for AD integration - optional for monitoring only)
+python-ldap>=3.4.3; sys_platform != 'win32'
+
+# Monitoring & Logging
+python-json-logger>=2.0.7
+
+# Optional: For advanced features
+# matplotlib>=3.7.0  # For visualization during model development
+# seaborn>=0.12.0    # For statistical plots
+# shap>=0.42.0       # For model explainability

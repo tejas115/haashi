@@ -1,0 +1,304 @@
+# Splunk Configuration for Vault AD Predictive Monitoring
+# Save these as alerts and dashboards in Splunk
+
+## ============================================================
+## ALERT 1: Critical Risk Score - Immediate Action Required
+## ============================================================
+
+## Search Query:
+index=vault_ad_monitoring sourcetype="vault:ad:prediction" 
+risk_score>=80 OR severity="CRITICAL"
+| dedup cluster 
+| table _time cluster risk_score severity failure_probability recommendations
+
+## Alert Configuration:
+## Trigger: Real-time
+## Throttle: 15 minutes per cluster
+## Action: 
+##   - PagerDuty: Severity=P1
+##   - Slack: #vault-alerts
+##   - Email: sre-team@company.com
+
+## Alert Message Template:
+🚨 CRITICAL: Vault AD Bind Failure Predicted
+
+Cluster: $result.cluster$
+Risk Score: $result.risk_score$/100
+Failure Probability: $result.failure_probability$
+Time: $result._time$
+
+Recommendations:
+$result.recommendations$
+
+Runbook: https://wiki.company.com/vault/ad-bind-failure-response
+
+
+## ============================================================
+## ALERT 2: High Risk - Proactive Action Recommended
+## ============================================================
+
+## Search Query:
+index=vault_ad_monitoring sourcetype="vault:ad:prediction" 
+risk_score>=50 risk_score<80
+| dedup cluster 
+| table _time cluster risk_score severity failure_probability recommendations
+
+## Alert Configuration:
+## Trigger: Real-time
+## Throttle: 30 minutes per cluster
+## Action:
+##   - Slack: #vault-monitoring
+##   - Email: vault-team@company.com
+
+## Alert Message Template:
+⚠️  HIGH RISK: Vault AD Bind Issues Predicted
+
+Cluster: $result.cluster$
+Risk Score: $result.risk_score$/100
+Severity: $result.severity$
+
+Recommendations:
+$result.recommendations$
+
+Dashboard: https://splunk.company.com/en-US/app/search/vault_ad_health
+
+
+## ============================================================
+## ALERT 3: Anomaly Detection
+## ============================================================
+
+## Search Query:
+index=vault_ad_monitoring sourcetype="vault:ad:prediction" 
+is_anomaly=true
+| dedup cluster 
+| table _time cluster risk_score is_anomaly anomaly_score features_analyzed.*
+
+## Alert Configuration:
+## Trigger: Real-time
+## Throttle: 1 hour per cluster
+## Action:
+##   - Slack: #vault-monitoring
+
+## Alert Message Template:
+🔍 Anomaly Detected in Vault AD Bind Pattern
+
+Cluster: $result.cluster$
+Anomaly Score: $result.anomaly_score$
+Response Time Mean: $result.features_analyzed.response_time_mean$
+Success Rate: $result.features_analyzed.success_rate$
+
+This unusual pattern may indicate configuration changes or infrastructure issues.
+
+
+## ============================================================
+## ALERT 4: Model Drift Detection
+## ============================================================
+
+## Search Query:
+index=vault_ad_monitoring sourcetype="vault:ad:prediction"
+| eval hour=strftime(_time, "%Y-%m-%d %H")
+| stats avg(risk_score) as avg_risk by hour cluster
+| eventstats avg(avg_risk) as baseline_risk stdev(avg_risk) as risk_std
+| where avg_risk > (baseline_risk + (2 * risk_std))
+| table hour cluster avg_risk baseline_risk
+
+## Alert Configuration:
+## Trigger: Scheduled (every 6 hours)
+## Action:
+##   - Email: ml-ops@company.com
+
+## Alert Message Template:
+📊 Model Drift Detected
+
+Significant deviation in risk predictions detected.
+This may indicate the model needs retraining.
+
+Consider retraining with recent data.
+
+
+## ============================================================
+## DASHBOARD: Vault AD Health Overview
+## ============================================================
+
+[panel_1]
+title = "Risk Score by Cluster (Real-time)"
+search = '''
+index=vault_ad_monitoring sourcetype="vault:ad:prediction"
+| timechart span=5m avg(risk_score) by cluster
+'''
+visualization = line_chart
+
+[panel_2]
+title = "Current Risk Levels"
+search = '''
+index=vault_ad_monitoring sourcetype="vault:ad:prediction"
+| dedup cluster
+| eval risk_level=case(
+    risk_score>=80, "CRITICAL",
+    risk_score>=50, "HIGH",
+    risk_score>=30, "MEDIUM",
+    1=1, "LOW"
+  )
+| stats count by risk_level
+'''
+visualization = pie_chart
+
+[panel_3]
+title = "Failure Predictions (24h Window)"
+search = '''
+index=vault_ad_monitoring sourcetype="vault:ad:prediction"
+| where will_fail_24h=true
+| timechart span=1h count by cluster
+'''
+visualization = area_chart
+
+[panel_4]
+title = "Response Time Trends"
+search = '''
+index=vault_ad_monitoring sourcetype="vault:ad:health"
+| timechart span=10m avg(response_time_mean_20) by cluster
+'''
+visualization = line_chart
+
+[panel_5]
+title = "Success Rate (Rolling 20 Checks)"
+search = '''
+index=vault_ad_monitoring sourcetype="vault:ad:health"
+| timechart span=10m avg(success_rate_20) by cluster
+| eval success_rate_20=success_rate_20*100
+'''
+visualization = line_chart
+
+[panel_6]
+title = "Recent Anomalies"
+search = '''
+index=vault_ad_monitoring sourcetype="vault:ad:prediction" is_anomaly=true
+| table _time cluster risk_score anomaly_score features_analyzed.*
+| head 20
+'''
+visualization = table
+
+[panel_7]
+title = "Prediction Accuracy (When Available)"
+search = '''
+index=vault_ad_monitoring sourcetype="vault:ad:prediction"
+| eval predicted_failure=if(will_fail_24h=true, 1, 0)
+| streamstats window=48 sum(predicted_failure) as predicted_failures by cluster
+| join cluster [
+  search index=vault_ad_monitoring sourcetype="vault:ad:health" current_success=0
+  | stats count as actual_failures by cluster
+]
+| eval accuracy=if(predicted_failures>0, (actual_failures/predicted_failures)*100, 0)
+| table cluster predicted_failures actual_failures accuracy
+'''
+visualization = table
+
+[panel_8]
+title = "Top Recommendations"
+search = '''
+index=vault_ad_monitoring sourcetype="vault:ad:prediction"
+| spath output=recs path=recommendations{}
+| mvexpand recs
+| stats count by recs
+| sort -count
+| head 10
+'''
+visualization = bar_chart
+
+
+## ============================================================
+## DASHBOARD: Model Performance Monitoring
+## ============================================================
+
+[panel_ml_1]
+title = "Model Confidence Distribution"
+search = '''
+index=vault_ad_monitoring sourcetype="vault:ad:prediction"
+| bucket failure_probability span=0.1
+| stats count by failure_probability
+'''
+visualization = column_chart
+
+[panel_ml_2]
+title = "False Positive Rate (Estimated)"
+search = '''
+index=vault_ad_monitoring sourcetype="vault:ad:prediction" will_fail_24h=true
+| join cluster [
+  search index=vault_ad_monitoring sourcetype="vault:ad:health" 
+  | stats sum(eval(if(current_success=0, 1, 0))) as actual_failures by cluster
+]
+| eval false_positives=if(actual_failures=0, 1, 0)
+| stats sum(false_positives) as fp count as total
+| eval fp_rate=(fp/total)*100
+| table fp_rate total
+'''
+visualization = single_value
+
+[panel_ml_3]
+title = "Feature Importance Over Time"
+search = '''
+index=vault_ad_monitoring sourcetype="vault:ad:health"
+| bucket _time span=1d
+| stats avg(response_time_trend) as rt_trend 
+        avg(success_rate_trend) as sr_trend
+        avg(consecutive_failures) as consec_fail
+        by _time cluster
+| timechart span=1d avg(rt_trend) avg(sr_trend) avg(consec_fail) by cluster
+'''
+visualization = line_chart
+
+
+## ============================================================
+## SAVED SEARCH: Daily Model Retraining Trigger
+## ============================================================
+
+[retrain_trigger]
+title = "Daily Model Retraining Check"
+search = '''
+index=vault_ad_monitoring sourcetype="vault:ad:health"
+| stats count as data_points earliest(_time) as first_time latest(_time) as last_time
+| eval days_of_data=round((last_time-first_time)/86400, 1)
+| where data_points >= 1000 AND days_of_data >= 7
+| table data_points days_of_data
+'''
+cron_schedule = "0 2 * * *"
+action = script
+action.script = "/opt/splunk/bin/scripts/trigger_model_retrain.sh"
+
+
+## ============================================================
+## CORRELATION SEARCH: Cross-Cluster Issues
+## ============================================================
+
+[correlation_cross_cluster]
+title = "Multiple Clusters at Risk Simultaneously"
+search = '''
+index=vault_ad_monitoring sourcetype="vault:ad:prediction" risk_score>=50
+| bucket _time span=5m
+| stats dc(cluster) as clusters_at_risk by _time
+| where clusters_at_risk >= 2
+| table _time clusters_at_risk
+'''
+alert_condition = "search clusters_at_risk >= 2"
+alert_action = "PagerDuty severity=P2, Slack #vault-critical"
+
+
+## ============================================================
+## LOOKUP TABLE: Historical Baseline
+## ============================================================
+
+## Create lookup table for baseline metrics (run once per week):
+index=vault_ad_monitoring sourcetype="vault:ad:health"
+earliest=-7d@d latest=@d
+| stats avg(response_time_mean_20) as baseline_response_time
+        avg(success_rate_20) as baseline_success_rate
+        by cluster
+| outputlookup vault_ad_baseline.csv
+
+
+## Use baseline in alerts:
+index=vault_ad_monitoring sourcetype="vault:ad:health"
+| lookup vault_ad_baseline.csv cluster
+| eval deviation=((response_time_mean_20 - baseline_response_time) / baseline_response_time) * 100
+| where deviation > 50
+| table cluster response_time_mean_20 baseline_response_time deviation
